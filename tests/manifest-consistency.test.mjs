@@ -114,3 +114,22 @@ describe("README", () => {
     );
   });
 });
+
+describe("internal notes and the timesheet reference", () => {
+  const md = readFileSync(skillMdPath, "utf-8");
+  it("an internal note sets jsmCommentType and is read back", () => {
+    assert.match(md, /jsmCommentType: "internalNote"/);
+    assert.match(md, /Read back every internal note\*\* with `listJiraIssueComments`/);
+    assert.match(md, /treat it as\s+public/);
+  });
+  it("names no tool that the v2 server dropped", () => {
+    assert.ok(!md.includes("getTransitionsForJiraIssue"));
+  });
+  it("timesheet detail lives in a reference file the skill points to", () => {
+    assert.match(md, /read `references\/timesheet-site\.md`/);
+    assert.ok(!md.includes("accountType"), "the timesheet detail should not be in SKILL.md");
+    const ref = resolve(dirname(skillMdPath), "references/timesheet-site.md");
+    assert.ok(existsSync(ref));
+    assert.match(readFileSync(ref, "utf-8"), /single click on a worklog card is a WRITE/);
+  });
+});

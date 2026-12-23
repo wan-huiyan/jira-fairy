@@ -1,6 +1,6 @@
 ---
 name: jira-fairy
-version: 1.2.0
+version: 1.3.0
 description: |
   Update Jira tickets (create, break down into sub-tasks, mark done, link GitHub work, comment)
   from what actually happened — meeting transcripts, Slack, email, merged PRs. Use when the user
@@ -54,25 +54,41 @@ summaries, descriptions and comments:
   notes, no personal data, no confidentiality footers copied from emails.
 - Code paths and check commands are usually fine (especially if the client can already see the repo),
   but internal discussion is not.
-- **Comments made through the API can come back `jsdPublic: true`** even with
-  `commentVisibility: {type: role, value: "Service Desk Team"}`. The tool may **not** be able to make a
-  JSM internal note. Read the response; if it says public, anything internal → ask the user to add it
-  in the Jira UI with **"Add internal note"**.
+- **A comment the client must not see: set the type, then read it back.** A role or group `commentVisibility` does
+  **not** make a JSM comment internal; it stays visible to the customer (`jsdPublic: true`).
+  - Post with `addOrEditJiraIssueComment` and `jsmCommentType: "internalNote"`; a reply to the customer is
+    `"publicComment"`. The parameter is for service-desk projects. The draft table says which type each comment gets.
+  - **It can fail into public.** Users reported in October 2026 (atlassian/atlassian-mcp-server issue 139) that on a
+    site without "JSM comment types" enabled, the call succeeds, warns "JSM comment types are not enabled for this
+    site; created a standard Jira comment instead", and posts a comment the customer can read.
+  - So, once per site in each session, before any internal text goes to it: with the user's yes, post a line the client
+    could safely read ("Test note, please ignore") as an internal note and read it back. Only if it shows
+    `jsdPublic: false`, edit that same comment (`commentId`, again with `internalNote`) to hold the real note.
+    Otherwise give the user the text to paste with **"Add internal note"**.
+  - **Read back every internal note** with `listJiraIssueComments`: find the returned comment id and require
+    `jsdPublic: false`. `true`, no such field, a warning on the write, or a read that fails all mean **treat it as
+    public**: stop the batch and tell the user at once, with the ticket key, so they can delete it in Jira (an email
+    already sent cannot be recalled).
+  - Before editing any comment, read it, and keep its type.
 - API-created sub-tasks usually have no Customer Request Type, which typically keeps them off the
   customer portal — **unconfirmed**; say so rather than promise privacy.
 
 ## 2. Project mechanics (re-derive with the calls named)
 
+Tool names below are those of Atlassian's v2 MCP server. An older connector names some differently: look the tool up
+by what it does.
+
 - **Required fields** (often Component) fail the create — a rejected create returns the allowed
   values. Create the first issue alone to surface these, then batch the rest.
 - **Default assignee**: many projects auto-assign new issues to the project lead unless an assignee is
-  passed. "Unassigned" = create, then `editJiraIssue {assignee: null}`, and warn the user the lead may
-  have had a notification email.
+  passed. "Unassigned" = create, then `editJiraIssue` with `fields: [{"name": "Assignee", "value": null}]`, and warn the
+  user the lead may have had a notification email.
 - **No direct Done** in many service-desk workflows (e.g. To Do → Assigned → In Progress → Resolved →
-  Done). Get ids with `getTransitionsForJiraIssue` on the first issue, walk one, then batch the rest.
+  Done). Get ids with `listJiraIssueTransitions` on the first issue, walk one with `transitionJiraIssue`, then batch the
+  rest. A comment passed inside a transition may be dropped without an error: post it with `addOrEditJiraIssueComment`.
 - Sub-task issue type = `Sub-task`, `parent` = the task key. A sub-task cannot be parented across sites.
-- **The connector may not be able to delete issues or attach files.** Deleting is the user's job in the
-  UI (never drive a browser to click a permanent Delete). Attachments: propose a list, don't upload.
+- **Never delete, and do not upload attachments.** Deleting is the user's job in the UI (the v2 delete tools are off
+  by default; never drive a browser to click a permanent Delete either). Attachments: propose a list; the user uploads.
 - Links in comments/descriptions: markdown `[PR #123 — what it does](https://…)` is stored as real
   link marks (verify by re-reading the issue in ADF). Never paste a bare URL; never a bare `#123`.
 - **Sub-tasks do not inherit the parent's fields.** Read the parent first and copy its component, team,
@@ -117,7 +133,7 @@ summaries, descriptions and comments:
      value, a field is rejected, a duplicate turns up — stop and show the changed rows again.
 4. **Granularity: one sub-task per to-do item, steps inside the description.** Not one sub-task per
    step — that buries the ticket in noise.
-5. **Write**: create the first one alone to surface required-field errors, then batch the rest in
+5. **Write** (comments: section 1 first): create the first one alone to surface required-field errors, then batch the rest in
    parallel. Re-read at the end (`getJiraIssue` subtasks or `*all`) and report what the read shows —
    assignee, status, parent, component — not what was sent.
 6. **Record** any new quirk (site, field, workflow) in your project memory, and save decisions (e.g.
@@ -146,42 +162,18 @@ a client-visible project means every write needs the user's yes.
 
 Schedule it with whatever your harness offers (a scheduled task / cron on weekday mornings).
 
-## 6. The timesheet site — three things that cost a session each
+## 6. The timesheet site
 
-Section 0 says `<timesheet-site>` is a separate Atlassian site reached by its own connector. Reading
-and filling it is a different job from ticket work, and each of these was learned the expensive way.
-
-**A timesheet tool's hours may be invisible to the Jira API as *yours*.** Tempo syncs a shadow worklog
-into the Jira issue, but its author is the Tempo **app account** (`accountType: "app"`), never the
-person who logged the time. So `worklogAuthor = currentUser()` can never match, and a zero there is
-**not** an empty timesheet — it is the only answer that filter can give. `listJiraIssueWorklogs` on
-the contract issue does return the worklogs, so the API can tell you how much time is on a contract;
-it cannot tell you whose. Check before concluding anything: read one worklog and look at its author.
-
-**The page is the check, and only one of its views is readable.** Open the week page and switch to the
-**Timesheet** tab: a work-item x day table with full keys and per-day totals, in one screenshot. The
-List view truncates issue keys to about eight characters, so two contracts on one client collapse into
-the same string. Tempo renders inside an iframe, so `get_page_text` and the accessibility tree both
-come back empty — a screenshot is the read, not a fallback. If the browser is not reachable, say so in
-one line and present the measurement as unverified. **Never imply a day is empty because you could not
-look.**
-
-**On that week page a single click on a worklog card is a WRITE, with no confirmation step.** Clicking
-a card can delete the entry outright. Never batch a click there with anything else: batching a Cancel
-with a week-navigation click once saved a seven-hour worklog that then had to be deleted, and it was
-impossible to tell afterwards whether the owner or the batch had pressed the button. To edit an entry,
-click its **pencil** icon (on the card, right of the title); the trash sits about 32px to its left, so
-zoom in on the icons and confirm which is which before clicking. Everything in a draft-only routine
-(section 5) applies here doubly: a scheduled run may READ this page and must never click on it, because
-there is nobody there to catch a mis-click.
+Before you answer anything about a timesheet, Tempo, logged hours or worklogs, and before you open a timesheet page,
+read `references/timesheet-site.md` in this skill's folder and follow it. Two things in it are not guessable: the API
+cannot tell you whose hours a Tempo worklog holds, and on the week page a single click on a worklog card is a write.
 
 ## Anti-patterns (each one happened)
 
 - Concluding "can't reach Jira" from one connector without checking the other site.
 - Proposing to create the ticket on the wrong site because the right one was unreachable.
 - Calling a comment "internal" because a role restriction was set — the response said `jsdPublic: true`.
+- Trusting `jsmCommentType: "internalNote"` without reading the comment back.
 - Re-verifying finished work the owner had already confirmed.
 - One sub-task per step (11 sub-tasks where 6 were wanted).
 - Raw URLs in comments.
-- Reading `worklogAuthor = currentUser()` as zero and calling a full timesheet empty.
-- Batching a click on a timesheet week page with anything else, and deleting a worklog by accident.
