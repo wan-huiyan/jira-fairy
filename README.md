@@ -1,7 +1,23 @@
 # jira-fairy
 
-A Claude Code skill that keeps Jira tickets in step with the work. It drafts updates from meeting
-transcripts, Slack, email and merged PRs, shows them to you, and writes to Jira only after you say yes.
+It drafts Jira updates from your merged pull requests, meetings and messages, shows the evidence for each change,
+and writes only what you approve. A Claude Code skill for people whose work happens in GitHub and chat and who then
+have to keep Jira in step, often a project a client can see.
+
+**The evidence decides what it proposes:**
+
+| Confidence | Evidence | In the draft you approve |
+|---|---|---|
+| High | The exact ticket key in a merged PR (title, branch or body), no open PR with that key, no unfinished sub-tasks, merged after the ticket's last update | A proposed status change |
+| Medium | A merged PR that matches by topic but not by key, or a sub-task still open | A "check" row with the PR link, no status change |
+| Low | Topic overlap only, or merged but not yet live | Listed for information |
+
+If you say an item is done, that counts as High.
+
+**Internal notes are read back.** Asking Atlassian's connector for an internal note is not enough: users
+[have reported](https://github.com/atlassian/atlassian-mcp-server/issues/139) that on some sites it posts a public
+comment with only a warning. Before the first internal text on a site, jira-fairy asks to post a harmless test note.
+It reads every internal note back and treats anything it cannot confirm as public.
 
 [![GitHub release](https://img.shields.io/github/v/release/wan-huiyan/jira-fairy)](https://github.com/wan-huiyan/jira-fairy/releases)
 [![license](https://img.shields.io/github/license/wan-huiyan/jira-fairy)](LICENSE)
@@ -12,6 +28,8 @@ transcripts, Slack, email and merged PRs, shows them to you, and writes to Jira 
 ![jira-fairy: evidence from meetings, Slack, email and merged PRs becomes a Jira draft; after your yes it is written and read back](docs/how-it-works.svg)
 
 ## Quick start
+
+An example with made-up tickets:
 
 ```
 You:    break PROJ-9 down into sub-tasks, and mark the ones we shipped last week as done
@@ -44,8 +62,8 @@ from yesterday's meeting", and — after a daily digest — "apply the ticked Ji
 **Manual copy:**
 
 ```bash
-git clone https://github.com/wan-huiyan/jira-fairy.git /tmp/jira-fairy
-cp -r /tmp/jira-fairy/plugins/jira-fairy/skills/jira-fairy ~/.claude/skills/
+git clone --depth 1 https://github.com/wan-huiyan/jira-fairy.git /tmp/jira-fairy
+mkdir -p ~/.claude/skills && cp -R /tmp/jira-fairy/plugins/jira-fairy/skills/jira-fairy ~/.claude/skills/jira-fairy
 ```
 
 ## Before you start: which connector reaches which site
@@ -86,8 +104,8 @@ site that holds your tickets. Three things trip people up:
 The skill prepares these and gives you the keys and links; you click:
 
 - **Deleting issues.** It never deletes, and never drives a browser to click Delete for you.
-- **Internal notes** on service-desk tickets. Comments posted through the API can be public; anything
-  internal is drafted for you to paste via "Add internal note".
+- **Internal notes** on a service-desk site where the test note does not come back as internal. The text is drafted
+  for you to paste via "Add internal note".
 - **Attachments.** It proposes which files to attach; you upload them.
 
 ## Turning on the two routines
@@ -118,7 +136,7 @@ this skill applies the rows you tick.
 |---|---|---|
 | Ticket site | Uses whichever connector answers first | Checks every Atlassian connector and site before concluding "can't reach Jira" |
 | Writing | Creates issues straight away | Drafts, shows, waits for a yes |
-| Comments marked internal | Trusts the role restriction it set | Reads `jsdPublic` in the response and tells you when the comment is public |
+| Comments marked internal | Trusts the role restriction or comment type it set | Posts with `jsmCommentType`, reads the comment back, and treats anything but `jsdPublic: false` as public |
 | Required fields / workflow | Fails a batch on a missing Component | Creates one first to surface errors, walks transitions step by step |
 | Duplicates | Creates a second ticket, or retries a failed create | Searches first; searches again before any retry |
 | Sub-task fields | Leaves the child without the parent's component or team | Copies required fields from the parent |
@@ -133,7 +151,7 @@ this skill applies the rows you tick.
 | 1. Read | Reads the ticket from Jira, not from memory or email |
 | 2. Gather | Meeting notes, email/Slack threads, `gh pr list` / `gh issue list` |
 | 3. Draft | Shows the table, description text and exclusions; asks one question |
-| 4. Write | First issue alone, then the rest in parallel; transitions walked one at a time |
+| 4. Write | First issue alone, then the rest in parallel; transitions walked one at a time; internal notes tested first |
 | 5. Read back | Reports what Jira now shows |
 | 6. Record | Saves new quirks (fields, workflows, site rules) to your project memory |
 
@@ -155,23 +173,26 @@ this skill applies the rows you tick.
 - **Moving to Done can take several steps.** Service-desk workflows often have no direct Done
   (for example To Do → Assigned → In Progress → Resolved → Done), so one ticket may show 2–4
   transitions. That is the workflow, not a bug.
-- **A timesheet's hours can look like zero through the API.** Tempo's synced worklog is authored by
-  the Tempo app, not by you, so filtering a worklog search by the current user returns nothing even
-  when the week is full. The skill reads the timesheet page instead, and never calls a day empty
-  because it could not look.
 - **Notification emails lag the ticket.** If you read tickets from Jira emails as a fallback, the
   creation email does not show items added later.
 
 ## Limitations
 
-- It cannot delete issues or attach files through the MCP connectors it was built with. It will tell
-  you to do those in the Jira UI.
-- It may not be able to post a JSM **internal note** through the API; comments can come back public.
-  It reads the response and tells you when that happens.
+- It does not delete issues or upload attachments. It will tell you to do those in the Jira UI.
+- A JSM **internal note** through the API depends on a site setting. The test note can itself show up to the
+  customer on a site without it, which is why it says nothing internal.
+- The internal-note handling follows the connector's own tool description and users' reports, read on 23 December
+  2026. Atlassian's support page does not describe the parameter. It has not been run against a live service desk.
 - Whether API-created sub-tasks appear on the customer portal is unconfirmed; the skill says so rather
   than promising privacy.
 - The digest and handoff routines assume a scheduler (scheduled task / cron) and a handoff skill; they
   are optional.
+
+## Timesheets
+
+If you also fill in Tempo, the skill has a separate note on what the Jira API can and cannot see there and which clicks
+write: [references/timesheet-site.md](plugins/jira-fairy/skills/jira-fairy/references/timesheet-site.md). It is read
+only when you ask about hours.
 
 ## Dependencies
 
@@ -202,6 +223,8 @@ this skill applies the rows you tick.
 
 ## Version history
 
+- **1.3.0** (2026-12-23) — updated for Atlassian's v2 tools: internal notes use `jsmCommentType: "internalNote"`, are
+  tested on a harmless note first and read back; current tool names. The timesheet section moved to `references/`.
 - **1.2.0** (2026-11-13) — a timesheet-site section: why a worklog filtered by the current user reads
   as zero on a full week, which view of the week page is actually readable, and why a click on a
   worklog card is a write with no confirmation.
