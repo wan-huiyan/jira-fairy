@@ -90,11 +90,13 @@ by what it does.
 - **Never delete, and do not upload attachments.** Deleting is the user's job in the UI (the v2 delete tools are off
   by default; never drive a browser to click a permanent Delete either). Attachments: propose a list; the user uploads.
 - Links in comments/descriptions: markdown `[PR #123 — what it does](https://…)` is stored as real
-  link marks (verify by re-reading the issue in ADF). Never paste a bare URL; never a bare `#123`.
+  link marks (verify by re-reading with `responseContentFormat: "html"`). Never paste a bare URL; never a bare `#123`.
 - **Sub-tasks do not inherit the parent's fields.** Read the parent first and copy its component, team,
   labels and any other required field onto each child. Create the parent before its children.
 - **People need a looked-up account id.** Assignees and @mentions take an `accountId` from
-  `lookupJiraAccountId` (or the user's own from `atlassianUserInfo`). Never guess or reuse one from notes.
+  `lookupJiraAccountId` (or the user's own from `atlassianUserInfo`). Never guess or reuse one from notes. A mention
+  needs the whole body written as HTML with `contentFormat: "html"`:
+  `<span data-type="mention" data-user-id="ACCOUNT_ID">@Name</span>`.
 - **Check for a duplicate before every create.** Run 2–3 differently worded searches (by key phrase, by
   component, by symptom), including resolved issues: `project = PROJ AND text ~ "<phrase>" ORDER BY
   updated DESC`. Show any near-match in the draft. After creating, search again and confirm exactly one
